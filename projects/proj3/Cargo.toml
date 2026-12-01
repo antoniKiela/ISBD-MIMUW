@@ -1,0 +1,13 @@
+[package]
+name = "bigosdb"
+version = "0.1.0"
+edition = "2024"
+
+# Biblioteka: src/lib.rs (storage = format BIGOS z proj2, dalej metastore, planista, wykonawca, API).
+# Serwer: src/bin/bigosdb.rs (dojdzie w kolejnych etapach).
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+uuid = { version = "1.29.3", features = ["v4"] }
+zstd = "0.14.3"

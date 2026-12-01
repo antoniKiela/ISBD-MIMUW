@@ -1,5 +1,6 @@
 //! Warstwa składowania – kopia biblioteki formatu BIGOS (`.bgs`) z `projects/proj2` (commit `0902de3`).
-//! Zmiana względem oryginału: ścieżki `crate::x` zamienione na `crate::storage::x`.
+//! Zmiany względem oryginału: ścieżki `crate::x` zamienione na `crate::storage::x`; usunięte testy
+//! (moduły `#[cfg(test)]`) – kod był przetestowany w proj2.
 
 pub mod encoding; // zigzag, VLE, delta, kodowanie chunków INT64, BOOLEAN i VARCHAR
 pub mod error; // FormatError – wspólny typ błędu warstwy składowania
