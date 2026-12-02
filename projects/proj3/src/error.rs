@@ -33,6 +33,9 @@ pub enum DbError {
     NotFound(String),
     /// Żądanie jest niepoprawne; zbieramy wszystkie problemy naraz – HTTP 400.
     BadRequest(Vec<Problem>),
+    /// Obiekt istnieje, ale żądana rzecz nie jest dostępna (np. błąd zapytania, które nie
+    /// skończyło się porażką) – HTTP 400 z `Error {message}`.
+    NotAvailable(String),
     /// Błąd warstwy składowania (plik .bgs).
     Storage(FormatError),
     /// Błąd systemu plików.
@@ -55,6 +58,7 @@ impl fmt::Display for DbError {
                 }
                 Ok(())
             }
+            DbError::NotAvailable(msg) => write!(f, "not available: {}", msg),
             DbError::Storage(e) => write!(f, "{}", e),
             DbError::Io(e) => write!(f, "błąd wejścia/wyjścia: {}", e),
             DbError::Internal(msg) => write!(f, "błąd wewnętrzny: {}", msg),

@@ -57,3 +57,83 @@ pub struct ErrorJson {
 pub struct MultipleProblemsError {
     pub problems: Vec<Problem>,
 }
+
+// ---------------------------------------------------------------------------------------------
+// Zapytania
+// ---------------------------------------------------------------------------------------------
+
+/// `CopyQuery`: wczytanie pliku CSV do tabeli.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyQuery {
+    /// Ścieżka do pliku CSV z perspektywy serwera.
+    pub source_filepath: String,
+    pub destination_table_name: String,
+    /// Kolumna CSV nr i trafia do kolumny tabeli `destination_columns[i]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_columns: Option<Vec<String>>,
+    /// `#[serde(default)]` – brak pola w JSON oznacza `false` (domyślna wartość z interfejsu).
+    #[serde(default)]
+    pub does_csv_contain_header: bool,
+}
+
+/// `SelectQuery`. Wyrażenia trzymamy jako surowy JSON (`serde_json::Value`): odsyłamy definicję
+/// zapytania z tą samą treścią, z jaką przyszła, a poprawność wyrażeń sprawdza planista.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectQuery {
+    pub column_clauses: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub where_clause: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_by_clause: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_clause: Option<serde_json::Value>,
+}
+
+/// Definicja zapytania: `COPY` albo `SELECT`.
+/// `untagged` – w JSON nie ma pola z nazwą wariantu, zapisujemy samą zawartość
+/// (tak jak `oneOf` w interfejsie).
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum QueryDefinition {
+    Copy(CopyQuery),
+    Select(SelectQuery),
+}
+
+/// `ExecuteQueryRequest`: ciało `POST /query`. Definicję wczytujemy najpierw jako surowy JSON,
+/// żeby samodzielnie rozpoznać rodzaj zapytania i zgłosić czytelny błąd.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecuteQueryRequest {
+    pub query_definition: serde_json::Value,
+}
+
+/// `QueryStatus`. `SCREAMING_SNAKE_CASE` zapisuje warianty jako "CREATED", "RUNNING" itd.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum QueryStatus {
+    Created,
+    Planning,
+    Running,
+    Completed,
+    Failed,
+}
+
+/// `ShallowQuery`: element odpowiedzi `GET /queries`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShallowQuery {
+    pub query_id: String,
+    pub status: QueryStatus,
+}
+
+/// `Query`: odpowiedź `GET /query/{queryId}`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Query {
+    pub query_id: String,
+    pub status: QueryStatus,
+    pub is_result_available: bool,
+    pub query_definition: QueryDefinition,
+}

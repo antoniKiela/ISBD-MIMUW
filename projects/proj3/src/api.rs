@@ -12,14 +12,16 @@ use tiny_http::{Header, Method, Request, Response, Server};
 use crate::error::{DbError, Problem, Result};
 use crate::metastore::{Metastore, type_name};
 use crate::model::{
-    AUTHOR, ColumnJson, ErrorJson, INTERFACE_VERSION, MultipleProblemsError, ShallowTable, SystemInformation,
-    TableSchema,
+    AUTHOR, ColumnJson, CopyQuery, ErrorJson, ExecuteQueryRequest, INTERFACE_VERSION, MultipleProblemsError,
+    QueryDefinition, SelectQuery, ShallowTable, SystemInformation, TableSchema,
 };
+use crate::queries::QueryRegistry;
 use crate::storage::types::{ColumnDef, ColumnType};
 
 /// Stan serwera widoczny dla wszystkich wątków.
 pub struct AppState {
     pub metastore: Metastore,
+    pub queries: QueryRegistry,
     pub started: Instant,
 }
 
@@ -69,6 +71,10 @@ fn route(state: &AppState, method: &Method, segments: &[&str], body: &str) -> Re
         (Method::Delete, ["table", id]) => delete_table(state, id),
         (Method::Put, ["table"]) => create_table(state, body),
         (Method::Get, ["system", "info"]) => system_info(state),
+        (Method::Post, ["query"]) => submit_query(state, body),
+        (Method::Get, ["queries"]) => Ok(json_reply(200, &state.queries.list())),
+        (Method::Get, ["query", id]) => get_query(state, id),
+        (Method::Get, ["error", id]) => get_query_error(state, id),
         _ => return error_reply(404, &format!("Unknown endpoint: {} /{}", method, segments.join("/"))),
     };
     match result {
@@ -113,7 +119,7 @@ fn delete_table(state: &AppState, id: &str) -> Result<Reply> {
 fn create_table(state: &AppState, body: &str) -> Result<Reply> {
     let schema: TableSchema = match serde_json::from_str(body) {
         Ok(s) => s,
-        Err(e) => return Err(DbError::BadRequest(vec![Problem::new("Invalid request body", Some(&e.to_string()))])),
+        Err(e) => return Err(invalid_body(e)),
     };
 
     // Interfejs dopuszcza w tabelach tylko INT64 i VARCHAR.
@@ -153,6 +159,60 @@ fn system_info(state: &AppState) -> Result<Reply> {
     Ok(json_reply(200, &info))
 }
 
+/// `POST /query` – rozpoznaje rodzaj zapytania, rejestruje je i zwraca jego ID.
+fn submit_query(state: &AppState, body: &str) -> Result<Reply> {
+    let request: ExecuteQueryRequest = match serde_json::from_str(body) {
+        Ok(r) => r,
+        Err(e) => return Err(invalid_body(e)),
+    };
+    let definition = parse_query_definition(request.query_definition)?;
+    let id = state.queries.register(definition);
+    Ok(json_reply(200, &id))
+}
+
+/// Rozpoznaje `COPY` (ma `sourceFilepath`) albo `SELECT` (ma `columnClauses`).
+fn parse_query_definition(value: serde_json::Value) -> Result<QueryDefinition> {
+    let is_copy = value.get("sourceFilepath").is_some();
+    let is_select = value.get("columnClauses").is_some();
+    if is_copy && !is_select {
+        let copy: CopyQuery = match serde_json::from_value(value) {
+            Ok(c) => c,
+            Err(e) => return Err(invalid_body(e)),
+        };
+        return Ok(QueryDefinition::Copy(copy));
+    }
+    if is_select && !is_copy {
+        let select: SelectQuery = match serde_json::from_value(value) {
+            Ok(s) => s,
+            Err(e) => return Err(invalid_body(e)),
+        };
+        return Ok(QueryDefinition::Select(select));
+    }
+    Err(DbError::BadRequest(vec![Problem::new(
+        "Cannot recognize query type: expected COPY (sourceFilepath) or SELECT (columnClauses)",
+        None,
+    )]))
+}
+
+/// `GET /query/{queryId}` – status i definicja zapytania.
+fn get_query(state: &AppState, id: &str) -> Result<Reply> {
+    match state.queries.get(id) {
+        Some(q) => Ok(json_reply(200, &q)),
+        None => Err(DbError::NotFound(format!("query '{}' does not exist", id))),
+    }
+}
+
+/// `GET /error/{queryId}` – problemy zapytania zakończonego porażką.
+fn get_query_error(state: &AppState, id: &str) -> Result<Reply> {
+    let problems = state.queries.problems(id)?;
+    Ok(json_reply(200, &MultipleProblemsError { problems }))
+}
+
+/// Błąd parsowania ciała żądania jako jeden problem (400).
+fn invalid_body(e: serde_json::Error) -> DbError {
+    DbError::BadRequest(vec![Problem::new("Invalid request body", Some(&e.to_string()))])
+}
+
 // ---------------------------------------------------------------------------------------------
 // Odpowiedzi
 // ---------------------------------------------------------------------------------------------
@@ -176,6 +236,7 @@ fn db_error_reply(e: DbError) -> Reply {
     match e {
         DbError::NotFound(msg) => error_reply(404, &msg),
         DbError::BadRequest(problems) => json_reply(400, &MultipleProblemsError { problems }),
+        DbError::NotAvailable(msg) => error_reply(400, &msg),
         other => error_reply(500, &other.to_string()),
     }
 }

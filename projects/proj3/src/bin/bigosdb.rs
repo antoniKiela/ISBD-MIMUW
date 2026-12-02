@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use bigosdb::api::{self, AppState};
 use bigosdb::metastore::Metastore;
+use bigosdb::queries::QueryRegistry;
 
 const DEFAULT_PORT: u16 = 8080;
 const DEFAULT_DATA_DIR: &str = "./dbdata";
@@ -49,7 +50,7 @@ fn main() {
 
     eprintln!("bigosdb: katalog danych {}, tabel: {}", data_dir.display(), metastore.list_tables().len());
 
-    let state = Arc::new(AppState { metastore, started: Instant::now() });
+    let state = Arc::new(AppState { metastore, queries: QueryRegistry::default(), started: Instant::now() });
     if let Err(e) = api::run(port, state) {
         eprintln!("bigosdb: nie można uruchomić serwera na porcie {}: {}", port, e);
         process::exit(1);
