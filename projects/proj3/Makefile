@@ -8,15 +8,15 @@ IMAGE = bigosdb
 all:
 	cargo build $(CARGO_FLAGS)
 
-# Testy modułów (w src/) i testy w tests/
+# Testy modułów (w src/)
 test:
 	cargo test $(CARGO_FLAGS)
 
-# Testy przez publiczny interfejs REST (etap 8)
+# Testy przez publiczny interfejs REST
 pit: all
-	@echo "Testy PIT pojawią się w etapie 8"
+	@echo "Brak testów PIT"
 
-# Obraz Dockera z bazą danych (Dockerfile w etapie 7)
+# Obraz Dockera z bazą danych
 docker:
 	docker build -t $(IMAGE) .
 

@@ -182,33 +182,7 @@ impl Metastore {
     pub fn create_table(&self, name: &str, columns: Vec<ColumnDef>) -> Result<String> {
         let mut tables = self.tables.lock().unwrap();
 
-        let mut problems = Vec::new();
-        if name.is_empty() {
-            problems.push(Problem::new("Table name must not be empty", None));
-        }
-        for t in tables.iter() {
-            if t.name == name {
-                problems.push(Problem::new("Table with this name already exists", Some(name)));
-            }
-        }
-        if columns.is_empty() {
-            problems.push(Problem::new("Table must have at least one column", None));
-        }
-        for i in 0..columns.len() {
-            if columns[i].name.is_empty() {
-                problems.push(Problem::new("Column name must not be empty", Some(&format!("column #{}", i))));
-            }
-            // Duplikat zgłaszamy raz – przy pierwszym powtórzeniu danej nazwy.
-            let mut seen_before = 0;
-            for j in 0..i {
-                if columns[j].name == columns[i].name {
-                    seen_before += 1;
-                }
-            }
-            if seen_before == 1 && !columns[i].name.is_empty() {
-                problems.push(Problem::new("Duplicate column name", Some(&columns[i].name)));
-            }
-        }
+        let problems = new_table_problems(&tables, name, &columns);
         if !problems.is_empty() {
             return Err(DbError::BadRequest(problems));
         }
@@ -225,6 +199,12 @@ impl Metastore {
             return Err(e);
         }
         Ok(id)
+    }
+
+    /// Sprawdza definicję nowej tabeli bez jej tworzenia (API łączy te problemy z błędami typów kolumn).
+    pub fn validate_new_table(&self, name: &str, columns: &[ColumnDef]) -> Vec<Problem> {
+        let tables = self.tables.lock().unwrap();
+        new_table_problems(&tables, name, columns)
     }
 
     /// Usuwa tabelę z metastore. Pliki znikną z dysku, gdy przestaną ich używać trwające zapytania.
@@ -330,6 +310,38 @@ impl Metastore {
 // ---------------------------------------------------------------------------------------------
 // Funkcje pomocnicze
 // ---------------------------------------------------------------------------------------------
+
+/// Problemy z definicją nowej tabeli: nazwy tabeli i kolumn (puste, zajęte, powtórzone).
+fn new_table_problems(tables: &[Table], name: &str, columns: &[ColumnDef]) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    if name.is_empty() {
+        problems.push(Problem::new("Table name must not be empty", None));
+    }
+    for t in tables.iter() {
+        if t.name == name {
+            problems.push(Problem::new("Table with this name already exists", Some(name)));
+        }
+    }
+    if columns.is_empty() {
+        problems.push(Problem::new("Table must have at least one column", None));
+    }
+    for i in 0..columns.len() {
+        if columns[i].name.is_empty() {
+            problems.push(Problem::new("Column name must not be empty", Some(&format!("column #{}", i))));
+        }
+        // Duplikat zgłaszamy raz – przy pierwszym powtórzeniu danej nazwy.
+        let mut seen_before = 0;
+        for j in 0..i {
+            if columns[j].name == columns[i].name {
+                seen_before += 1;
+            }
+        }
+        if seen_before == 1 && !columns[i].name.is_empty() {
+            problems.push(Problem::new("Duplicate column name", Some(&columns[i].name)));
+        }
+    }
+    problems
+}
 
 fn table_dir(data_dir: &Path, table_id: &str) -> PathBuf {
     data_dir.join(TABLES_DIR).join(table_id)

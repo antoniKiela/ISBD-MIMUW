@@ -7,7 +7,10 @@
 use std::env;
 use std::path::PathBuf;
 use std::process;
+use std::sync::Arc;
+use std::time::Instant;
 
+use bigosdb::api::{self, AppState};
 use bigosdb::metastore::Metastore;
 
 const DEFAULT_PORT: u16 = 8080;
@@ -44,9 +47,11 @@ fn main() {
         }
     };
 
-    // Serwer HTTP pojawi się w etapie 2; na razie tylko potwierdzamy konfigurację.
-    println!("bigosdb: port={} katalog_danych={}", port, data_dir.display());
-    for t in metastore.list_tables() {
-        println!("  tabela {} ({}), plików: {}", t.name, t.id, t.files.len());
+    eprintln!("bigosdb: katalog danych {}, tabel: {}", data_dir.display(), metastore.list_tables().len());
+
+    let state = Arc::new(AppState { metastore, started: Instant::now() });
+    if let Err(e) = api::run(port, state) {
+        eprintln!("bigosdb: nie można uruchomić serwera na porcie {}: {}", port, e);
+        process::exit(1);
     }
 }

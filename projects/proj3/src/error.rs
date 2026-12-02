@@ -1,4 +1,4 @@
-//! DbError i Problem – błędy bazy zamieniane (w etapie 2) na odpowiedzi HTTP.
+//! DbError i Problem – błędy bazy zamieniane na odpowiedzi HTTP.
 //!
 //! Komunikaty dla użytkownika (`Problem`, `NotFound`) są po angielsku, jak interfejs REST.
 
