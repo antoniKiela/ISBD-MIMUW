@@ -1,5 +1,6 @@
 //! Wykonawca: wykonuje plan na plikach z danymi.
 //!
+//! `SELECT` czyta wybrane kolumny ze wszystkich plików migawki tabeli; wynik trzymamy w pamięci.
 //! `COPY` jest atomowy: wiersze trafiają do nowego pliku `.bgs`, który jest dołączany do tabeli
 //! dopiero po zapisaniu całości. Przy błędzie plik jest kasowany, a tabela zostaje bez zmian.
 
@@ -8,15 +9,23 @@ use std::path::Path;
 
 use crate::error::{DbError, Problem};
 use crate::metastore::Metastore;
-use crate::planner::{CopyPlan, Plan};
+use crate::planner::{CopyPlan, Plan, SelectPlan};
+use crate::storage::reader::FileReader;
 use crate::storage::types::{BATCH_SIZE, Batch, Column, ColumnType, Schema};
 use crate::storage::writer::FileWriter;
 
-/// Wykonuje plan. Błąd to lista problemów dla `GET /error/{queryId}`.
-pub fn execute(metastore: &Metastore, plan: &Plan) -> Result<(), Vec<Problem>> {
+/// Wykonuje plan. Wynik to dane `SELECT` (dla `COPY` – `None`), błąd to lista problemów
+/// dla `GET /error/{queryId}`.
+pub fn execute(metastore: &Metastore, plan: &Plan) -> Result<Option<Vec<Batch>>, Vec<Problem>> {
     match plan {
-        Plan::Copy(p) => execute_copy(metastore, p).map_err(problems),
-        Plan::Select(_) => Err(vec![Problem::new("SELECT is not implemented yet", None)]),
+        Plan::Copy(p) => match execute_copy(metastore, p) {
+            Ok(()) => Ok(None),
+            Err(e) => Err(problems(e)),
+        },
+        Plan::Select(p) => match execute_select(p) {
+            Ok(batches) => Ok(Some(batches)),
+            Err(e) => Err(problems(e)),
+        },
     }
 }
 
@@ -24,8 +33,26 @@ pub fn execute(metastore: &Metastore, plan: &Plan) -> Result<(), Vec<Problem>> {
 fn problems(e: DbError) -> Vec<Problem> {
     match e {
         DbError::BadRequest(p) => p,
-        other => vec![Problem::new(&other.to_string(), None)],
+        DbError::Storage(e) => vec![Problem::new("Data file error", Some(&e.to_string()))],
+        DbError::Io(e) => vec![Problem::new("I/O error", Some(&e.to_string()))],
+        other => vec![Problem::new("Internal error", Some(&other.to_string()))],
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// SELECT
+// ---------------------------------------------------------------------------------------------
+
+/// Czyta wszystkie grupy wierszy ze wszystkich plików migawki, tylko kolumny z planu.
+fn execute_select(plan: &SelectPlan) -> crate::error::Result<Vec<Batch>> {
+    let mut batches = Vec::new();
+    for file in &plan.table.files {
+        let reader = FileReader::open(file.path())?;
+        for i in 0..reader.num_row_groups() {
+            batches.push(reader.read_row_group(i, &plan.columns)?);
+        }
+    }
+    Ok(batches)
 }
 
 // ---------------------------------------------------------------------------------------------

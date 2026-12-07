@@ -137,3 +137,20 @@ pub struct Query {
     pub is_result_available: bool,
     pub query_definition: QueryDefinition,
 }
+
+/// `GetQueryResultRequest`: opcjonalne ciało `GET /result/{queryId}`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetQueryResultRequest {
+    pub row_limit: Option<i64>,
+    #[serde(default)]
+    pub flush_result: bool,
+}
+
+/// Element `QueryResult`: porcja wierszy. Kolumny to tablice JSON liczb, napisów albo wartości logicznych.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultBatch {
+    pub row_count: usize,
+    pub columns: Vec<serde_json::Value>,
+}

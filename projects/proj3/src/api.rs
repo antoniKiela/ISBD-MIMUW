@@ -12,12 +12,13 @@ use tiny_http::{Header, Method, Request, Response, Server};
 use crate::error::{DbError, Problem, Result};
 use crate::metastore::{Metastore, type_name};
 use crate::model::{
-    AUTHOR, ColumnJson, CopyQuery, ErrorJson, ExecuteQueryRequest, INTERFACE_VERSION, MultipleProblemsError,
-    QueryDefinition, QueryStatus, SelectQuery, ShallowTable, SystemInformation, TableSchema,
+    AUTHOR, ColumnJson, CopyQuery, ErrorJson, ExecuteQueryRequest, GetQueryResultRequest, INTERFACE_VERSION,
+    MultipleProblemsError, QueryDefinition, QueryStatus, ResultBatch, SelectQuery, ShallowTable, SystemInformation,
+    TableSchema,
 };
 use crate::{executor, planner};
 use crate::queries::QueryRegistry;
-use crate::storage::types::{ColumnDef, ColumnType};
+use crate::storage::types::{Batch, Column, ColumnDef, ColumnType};
 
 /// Stan serwera widoczny dla wszystkich wątków.
 pub struct AppState {
@@ -76,6 +77,7 @@ fn route(state: &Arc<AppState>, method: &Method, segments: &[&str], body: &str) 
         (Method::Get, ["queries"]) => Ok(json_reply(200, &state.queries.list())),
         (Method::Get, ["query", id]) => get_query(state, id),
         (Method::Get, ["error", id]) => get_query_error(state, id),
+        (Method::Get, ["result", id]) => get_query_result(state, id, body),
         _ => return error_reply(404, &format!("Unknown endpoint: {} /{}", method, segments.join("/"))),
     };
     match result {
@@ -177,7 +179,7 @@ fn submit_query(state: &Arc<AppState>, body: &str) -> Result<Reply> {
     thread::spawn(move || {
         state.queries.set_status(&query_id, QueryStatus::Running);
         match executor::execute(&state.metastore, &plan) {
-            Ok(()) => state.queries.set_status(&query_id, QueryStatus::Completed),
+            Ok(result) => state.queries.complete(&query_id, result),
             Err(problems) => state.queries.fail(&query_id, problems),
         }
     });
@@ -220,6 +222,57 @@ fn get_query(state: &AppState, id: &str) -> Result<Reply> {
 fn get_query_error(state: &AppState, id: &str) -> Result<Reply> {
     let problems = state.queries.problems(id)?;
     Ok(json_reply(200, &MultipleProblemsError { problems }))
+}
+
+/// `GET /result/{queryId}` – wynik `SELECT`; ciało (opcjonalne): `rowLimit`, `flushResult`.
+fn get_query_result(state: &AppState, id: &str, body: &str) -> Result<Reply> {
+    let request: GetQueryResultRequest = if body.trim().is_empty() {
+        GetQueryResultRequest::default()
+    } else {
+        match serde_json::from_str(body) {
+            Ok(r) => r,
+            Err(e) => return Err(invalid_body(e)),
+        }
+    };
+    let mut remaining = match request.row_limit {
+        None => usize::MAX,
+        Some(n) if n >= 0 => n as usize,
+        Some(_) => return Err(DbError::BadRequest(vec![Problem::new("rowLimit must not be negative", None)])),
+    };
+
+    let batches = state.queries.result(id, request.flush_result)?;
+    let mut result = Vec::new();
+    for batch in &batches {
+        if remaining == 0 {
+            break;
+        }
+        let rows = batch.num_rows.min(remaining);
+        result.push(batch_to_json(batch, rows));
+        remaining -= rows;
+    }
+    Ok(json_reply(200, &result))
+}
+
+/// Pierwsze `rows` wierszy batcha jako element `QueryResult`.
+fn batch_to_json(batch: &Batch, rows: usize) -> ResultBatch {
+    let mut columns = Vec::new();
+    for column in &batch.columns {
+        let mut values = Vec::with_capacity(rows);
+        for i in 0..rows {
+            let value = match column {
+                Column::Int64(v) => serde_json::Value::from(v[i]),
+                Column::Bool(v) => serde_json::Value::from(v[i]),
+                // Dane z pliku mogą nie być poprawnym UTF-8 – złe bajty zamieniamy na „�”.
+                Column::Varchar { .. } => match column.varchar_get(i) {
+                    Some(bytes) => serde_json::Value::from(String::from_utf8_lossy(bytes)),
+                    None => serde_json::Value::Null,
+                },
+            };
+            values.push(value);
+        }
+        columns.push(serde_json::Value::Array(values));
+    }
+    ResultBatch { row_count: rows, columns }
 }
 
 /// Błąd parsowania ciała żądania jako jeden problem (400).
