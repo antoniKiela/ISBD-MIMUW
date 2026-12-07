@@ -14,7 +14,7 @@ test:
 
 # Testy przez publiczny interfejs REST
 pit: all
-	@echo "Brak testów PIT"
+	bash tests/pit/pit.sh
 
 # Obraz Dockera z bazą danych
 docker:
