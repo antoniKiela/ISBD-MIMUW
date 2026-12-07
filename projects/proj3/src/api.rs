@@ -15,6 +15,7 @@ use crate::model::{
     AUTHOR, ColumnJson, CopyQuery, ErrorJson, ExecuteQueryRequest, INTERFACE_VERSION, MultipleProblemsError,
     QueryDefinition, SelectQuery, ShallowTable, SystemInformation, TableSchema,
 };
+use crate::planner;
 use crate::queries::QueryRegistry;
 use crate::storage::types::{ColumnDef, ColumnType};
 
@@ -166,6 +167,9 @@ fn submit_query(state: &AppState, body: &str) -> Result<Reply> {
         Err(e) => return Err(invalid_body(e)),
     };
     let definition = parse_query_definition(request.query_definition)?;
+    // Planowanie przed rejestracją: zapytanie z błędami (np. nieistniejąca tabela) dostaje od razu 400
+    // i nie trafia do rejestru.
+    let _plan = planner::plan(&state.metastore, &definition)?;
     let id = state.queries.register(definition);
     Ok(json_reply(200, &id))
 }
