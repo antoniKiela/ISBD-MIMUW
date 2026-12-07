@@ -13,9 +13,9 @@ use crate::error::{DbError, Problem, Result};
 use crate::metastore::{Metastore, type_name};
 use crate::model::{
     AUTHOR, ColumnJson, CopyQuery, ErrorJson, ExecuteQueryRequest, INTERFACE_VERSION, MultipleProblemsError,
-    QueryDefinition, SelectQuery, ShallowTable, SystemInformation, TableSchema,
+    QueryDefinition, QueryStatus, SelectQuery, ShallowTable, SystemInformation, TableSchema,
 };
-use crate::planner;
+use crate::{executor, planner};
 use crate::queries::QueryRegistry;
 use crate::storage::types::{ColumnDef, ColumnType};
 
@@ -46,7 +46,7 @@ pub fn run(port: u16, state: Arc<AppState>) -> std::result::Result<(), String> {
 }
 
 /// Obsługuje jedno żądanie: czyta ciało, wybiera endpoint, wysyła odpowiedź.
-fn handle(state: &AppState, mut request: Request) {
+fn handle(state: &Arc<AppState>, mut request: Request) {
     let method = request.method().clone();
     let url = request.url().to_string();
     // Ścieżka bez parametrów `?...`, podzielona na segmenty: "/table/abc" → ["table", "abc"].
@@ -65,7 +65,7 @@ fn handle(state: &AppState, mut request: Request) {
 }
 
 /// Wybór endpointu po metodzie i segmentach ścieżki.
-fn route(state: &AppState, method: &Method, segments: &[&str], body: &str) -> Reply {
+fn route(state: &Arc<AppState>, method: &Method, segments: &[&str], body: &str) -> Reply {
     let result = match (method, segments) {
         (Method::Get, ["tables"]) => get_tables(state),
         (Method::Get, ["table", id]) => get_table(state, id),
@@ -160,8 +160,8 @@ fn system_info(state: &AppState) -> Result<Reply> {
     Ok(json_reply(200, &info))
 }
 
-/// `POST /query` – rozpoznaje rodzaj zapytania, rejestruje je i zwraca jego ID.
-fn submit_query(state: &AppState, body: &str) -> Result<Reply> {
+/// `POST /query` – planuje zapytanie, rejestruje je, uruchamia wykonanie w tle i od razu zwraca ID.
+fn submit_query(state: &Arc<AppState>, body: &str) -> Result<Reply> {
     let request: ExecuteQueryRequest = match serde_json::from_str(body) {
         Ok(r) => r,
         Err(e) => return Err(invalid_body(e)),
@@ -169,8 +169,18 @@ fn submit_query(state: &AppState, body: &str) -> Result<Reply> {
     let definition = parse_query_definition(request.query_definition)?;
     // Planowanie przed rejestracją: zapytanie z błędami (np. nieistniejąca tabela) dostaje od razu 400
     // i nie trafia do rejestru.
-    let _plan = planner::plan(&state.metastore, &definition)?;
+    let plan = planner::plan(&state.metastore, &definition)?;
     let id = state.queries.register(definition);
+
+    let state = Arc::clone(state);
+    let query_id = id.clone();
+    thread::spawn(move || {
+        state.queries.set_status(&query_id, QueryStatus::Running);
+        match executor::execute(&state.metastore, &plan) {
+            Ok(()) => state.queries.set_status(&query_id, QueryStatus::Completed),
+            Err(problems) => state.queries.fail(&query_id, problems),
+        }
+    });
     Ok(json_reply(200, &id))
 }
 
